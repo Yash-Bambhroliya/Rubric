@@ -1,0 +1,89 @@
+{
+  "StartAt": "Store Initial Input",
+  "States": {
+    "Store Initial Input": {
+      "Type": "Pass",
+      "Parameters": {
+        "Variables": {
+          "s3_bucket.$": "$.s3_bucket",
+          "s3_key.$": "$.s3_key"
+        }
+      },
+      "ResultPath": "$.Workflow",
+      "Next": "serializeImageData"
+    },
+    "serializeImageData": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:222634379377:function:serializeImageData:$LATEST",
+        "Payload": {
+          "body.$": "$"
+        }
+      },
+      "ResultPath": "$.serializeImageResult",
+      "Next": "classifyImage"
+    },
+    "classifyImage": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:222634379377:function:classifyImage:$LATEST",
+        "Payload": {
+          "body.$": "$.serializeImageResult.Payload.body"
+        }
+      },
+      "ResultPath": "$.classifyImageResult",
+      "Next": "filterLowConfidence"
+    },
+    "filterLowConfidence": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:222634379377:function:filterLowConfidence:$LATEST",
+        "Payload": {
+          "body.$": "$.classifyImageResult.Payload.body"
+        }
+      },
+      "ResultPath": "$.filterResult",
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.ErrorInfo",
+          "Next": "BuildSnsMessage"
+        }
+      ],
+      "End": true
+    },
+    "BuildSnsMessage": {
+      "Type": "Pass",
+      "Parameters": {
+        "Details": "An image classification task failed.",
+        "InputData": {
+          "s3_bucket.$": "$.Workflow.Variables.s3_bucket",
+          "s3_key.$": "$.Workflow.Variables.s3_key",
+          "inferences.$": "$.classifyImageResult.Payload.body.inferences"
+        },
+        "ErrorInfo": {
+          "ErrorType.$": "$.ErrorInfo.Error",
+          "ErrorMessage.$": "$.ErrorInfo.Cause"
+        }
+      },
+      "ResultPath": "$.SnsPayload",
+      "Next": "SNS Publish"
+    },
+    "SNS Publish": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "arn:aws:sns:us-east-1:222634379377:MLWorkflow-Failures",
+        "Subject": "CRITICAL: Scones Unlimited ML Workflow Failure",
+        "Message.$": "States.JsonToString($.SnsPayload)"
+      },
+      "End": true
+    }
+  },
+  "QueryLanguage": "JSONPath"
+}
